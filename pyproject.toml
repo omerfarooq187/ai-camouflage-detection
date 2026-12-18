@@ -1,0 +1,9 @@
+[project]
+name = "ai-camouflage-detection"
+version = "0.5.0"
+description = "AI-Based Camouflage Detection System (FYP Design Phase 50% Software Prototype)"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ app_name }} — Operator Dashboard</title>
+  <link rel="stylesheet" href="/static/css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="radar-dot"></div>
+      <div>
+        <h1>{{ app_name }}</h1>
+        <p class="subtitle">KICSIT / IST FYP &middot; Phase 1 Software Prototype (50% Design Milestone) &middot; v{{ app_version }}</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <div id="alertBadge" class="alert-badge standby">
+        <span class="dot"></span>
+        <span id="alertText">SYSTEM STANDBY</span>
+      </div>
+      <label class="toggle-chip" title="Simulate 5V GPIO buzzer in browser">
+        <input type="checkbox" id="audioAlarmToggle" checked />
+        <span>Audio Alarm</span>
+      </label>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Global AI Controls -->
+    <section class="controls-bar card">
+      <div class="control-group">
+        <label for="confSlider">Confidence Threshold: <strong id="confVal">0.30</strong></label>
+        <input type="range" id="confSlider" min="0.10" max="0.90" step="0.05" value="0.30" />
+      </div>
+      <div class="control-group">
+        <label for="alphaSlider">Thermal Fusion Weight (&alpha;): <strong id="alphaVal">0.42</strong></label>
+        <input type="range" id="alphaSlider" min="0.05" max="0.90" step="0.05" value="0.42" />
+      </div>
+      <div class="control-toggles">
+        <label class="toggle-chip">
+          <input type="checkbox" id="enhanceToggle" checked />
+          <span>CLAHE Camo Enhance</span>
+        </label>
+        <label class="toggle-chip">
+          <input type="checkbox" id="priorityToggle" checked />
+          <span>Priority Targets Only</span>
+        </label>
+      </div>
+    </section>
+
+    <!-- Mode Tabs -->
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="image" role="tab">1. Image Inspection</button>
+      <button class="tab" data-tab="fusion" role="tab">2. RGB + Thermal Fusion</button>
+      <button class="tab" data-tab="video" role="tab">3. Video Tracking</button>
+      <button class="tab" data-tab="webcam" role="tab">4. Live Webcam Feed</button>
+    </nav>
+
+    <!-- TAB 1: IMAGE INSPECTION -->
+    <section id="tab-image" class="tab-panel active card">
+      <div class="panel-header">
+        <div>
+          <h2>Camouflaged Target Image Inspection</h2>
+          <p class="muted">Upload a scene to run YOLOv8 + CLAHE camouflage contrast enhancement and texture anomaly analysis.</p>
+        </div>
+        <div class="panel-actions">
+          <label class="toggle-chip">
+            <input type="checkbox" id="imgSimThermalToggle" />
+            <span>Overlay Simulated Thermal</span>
+          </label>
+          <input type="file" id="imageInput" accept="image/*" hidden />
+          <button class="btn btn-secondary" id="chooseImageBtn">Choose Image</button>
+          <button class="btn btn-primary" id="runImageBtn" disabled>Run Detection</button>
+        </div>
+      </div>
+
+      <div id="imgMetrics" class="metrics-strip hidden">
+        <div class="metric"><span>Targets</span><strong id="mImgTargets">0</strong></div>
+        <div class="metric"><span>Inference</span><strong id="mImgMs">0 ms</strong></div>
+        <div class="metric"><span>Throughput</span><strong id="mImgFps">0 FPS</strong></div>
+        <div class="metric"><span>Pipeline</span><strong id="mImgMode">-</strong></div>
+      </div>
+
+      <div class="grid-3">
+        <div class="viewport">
+          <div class="viewport-label">Original View (Without Detection)</div>
+          <img id="imgOriginal" alt="Original input" class="hidden" />
+          <div id="imgOriginalPlaceholder" class="placeholder">Select an image to begin inspection</div>
+        </div>
+        <div class="viewport">
+          <div class="viewport-label">AI Camouflage Detection Output</div>
+          <img id="imgAnnotated" alt="Detection output" class="hidden" />
+          <div id="imgAnnotatedPlaceholder" class="placeholder">Bounding boxes &amp; camouflage scores will appear here</div>
+        </div>
+        <div class="viewport">
+          <div class="viewport-label">Texture / Edge Anomaly Map</div>
+          <img id="imgTexture" alt="Texture anomaly map" class="hidden" />
+          <div id="imgTexturePlaceholder" class="placeholder">Gradient discontinuity heatmap</div>
+        </div>
+      </div>
+
+      <div id="imgDetectionsBox" class="detections-list hidden">
+        <h3>Detected Targets Breakdown</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>Class</th>
+              <th>Confidence</th>
+              <th>Camouflage Index</th>
+              <th>Status</th>
+              <th>Modality</th>
+              <th>BBox [x1, y1, x2, y2]</th>
+            </tr>
+          </thead>
+          <tbody id="imgDetectionsBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- TAB 2: RGB + THERMAL FUSION -->
+    <section id="tab-fusion" class="tab-panel card">
+      <div class="panel-header">
+        <div>
+          <h2>Dual-Spectrum RGB + Thermal Sensor Fusion</h2>
+          <p class="muted">Upload an RGB image and an optional Thermal IR frame (MLX90640 / FLIR). If no thermal image is provided, the system synthesizes a simulated IR stream.</p>
+        </div>
+        <div class="panel-actions">
+          <input type="file" id="fusionRgbInput" accept="image/*" hidden />
+          <input type="file" id="fusionThermalInput" accept="image/*" hidden />
+          <button class="btn btn-secondary" id="chooseFusionRgbBtn">1. RGB Image</button>
+          <button class="btn btn-secondary" id="chooseFusionThermalBtn">2. Thermal (Optional)</button>
+          <button class="btn btn-primary" id="runFusionBtn" disabled>Run Fusion</button>
+        </div>
+      </div>
+
+      <div id="fusionMetrics" class="metrics-strip hidden">
+        <div class="metric"><span>Targets</span><strong id="mFusTargets">0</strong></div>
+        <div class="metric"><span>Thermal Source</span><strong id="mFusSource">-</strong></div>
+        <div class="metric"><span>Inference</span><strong id="mFusMs">0 ms</strong></div>
+        <div class="metric"><span>Throughput</span><strong id="mFusFps">0 FPS</strong></div>
+      </div>
+
+      <div class="grid-3">
+        <div class="viewport">
+          <div class="viewport-label">Visible Spectrum (RGB)</div>
+          <img id="fusRgb" alt="RGB input" class="hidden" />
+          <div id="fusRgbPlaceholder" class="placeholder">Upload RGB image</div>
+        </div>
+        <div class="viewport">
+          <div class="viewport-label">Thermal Spectrum (IR / MLX90640)</div>
+          <img id="fusThermal" alt="Thermal spectrum" class="hidden" />
+          <div id="fusThermalPlaceholder" class="placeholder">Real or simulated thermal map</div>
+        </div>
+        <div class="viewport">
+          <div class="viewport-label">Fused Multi-Spectral Detection</div>
+          <img id="fusAnnotated" alt="Fused detection" class="hidden" />
+          <div id="fusAnnotatedPlaceholder" class="placeholder">RGB + Thermal cross-validated output</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: VIDEO TRACKING -->
+    <section id="tab-video" class="tab-panel card">
+      <div class="panel-header">
+        <div>
+          <h2>Video Surveillance &amp; ByteTrack Target Tracking</h2>
+          <p class="muted">Upload a video clip (MP4/AVI/MOV) to run frame-by-frame camouflage detection and persistent target ID tracking.</p>
+        </div>
+        <div class="panel-actions">
+          <label class="toggle-chip">
+            <input type="checkbox" id="vidThermalToggle" />
+            <span>Simulated Thermal</span>
+          </label>
+          <input type="file" id="videoInput" accept="video/*" hidden />
+          <button class="btn btn-secondary" id="chooseVideoBtn">Choose Video</button>
+          <button class="btn btn-primary" id="runVideoBtn" disabled>Process Video</button>
+        </div>
+      </div>
+
+      <div id="videoProgress" class="status-banner hidden">Processing video frames with YOLOv8 + ByteTrack... please wait.</div>
+
+      <div id="videoMetrics" class="metrics-strip hidden">
+        <div class="metric"><span>Frames Processed</span><strong id="mVidFrames">0</strong></div>
+        <div class="metric"><span>Alert Frames</span><strong id="mVidAlerts">0</strong></div>
+        <div class="metric"><span>Total Detections</span><strong id="mVidTotal">0</strong></div>
+        <div class="metric"><span>Avg FPS</span><strong id="mVidFps">0 FPS</strong></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="viewport">
+          <div class="viewport-label">Key Detection Frame Preview</div>
+          <img id="vidPreview" alt="Video preview frame" class="hidden" />
+          <div id="vidPreviewPlaceholder" class="placeholder">Processed frame snapshot will appear here</div>
+        </div>
+        <div class="viewport video-download-box">
+          <div class="viewport-label">Annotated Output Video</div>
+          <div id="vidOutputArea" class="placeholder">
+            <p>Upload and process a clip to generate an annotated tracking MP4.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: LIVE WEBCAM -->
+    <section id="tab-webcam" class="tab-panel card">
+      <div class="panel-header">
+        <div>
+          <h2>Real-Time Live Webcam Surveillance</h2>
+          <p class="muted">Streams live camera frames to the YOLOv8 + ByteTrack backend for real-time demonstration.</p>
+        </div>
+        <div class="panel-actions">
+          <label class="toggle-chip">
+            <input type="checkbox" id="camThermalToggle" />
+            <span>Simulated Thermal</span>
+          </label>
+          <button class="btn btn-primary" id="startCamBtn">Start Camera</button>
+          <button class="btn btn-danger" id="stopCamBtn" disabled>Stop Camera</button>
+        </div>
+      </div>
+
+      <div class="metrics-strip">
+        <div class="metric"><span>Live Targets</span><strong id="mCamTargets">0</strong></div>
+        <div class="metric"><span>Backend Latency</span><strong id="mCamMs">0 ms</strong></div>
+        <div class="metric"><span>Effective FPS</span><strong id="mCamFps">0 FPS</strong></div>
+        <div class="metric"><span>Stream State</span><strong id="mCamState">STOPPED</strong></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="viewport">
+          <div class="viewport-label">Raw Camera Feed</div>
+          <video id="webcamVideo" autoplay playsinline muted class="hidden"></video>
+          <canvas id="webcamCanvas" hidden></canvas>
+          <div id="camRawPlaceholder" class="placeholder">Click "Start Camera" to begin live feed</div>
+        </div>
+        <div class="viewport">
+          <div class="viewport-label">Real-Time AI Detection &amp; Tracking HUD</div>
+          <img id="camAnnotated" alt="Live annotated feed" class="hidden" />
+          <div id="camOutPlaceholder" class="placeholder">Live annotated output will appear here</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bottom Operations Row: Logs + Hardware Readiness -->
+    <section class="grid-2 ops-row">
+      <div class="card">
+        <div class="panel-header compact">
+          <h3>Detection Event Log</h3>
+          <div class="panel-actions">
+            <a href="/api/logs/export" class="btn btn-secondary btn-sm">Export CSV</a>
+            <button id="clearLogsBtn" class="btn btn-danger btn-sm">Clear</button>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Time (UTC)</th>
+                <th>Mode</th>
+                <th>Targets</th>
+                <th>Labels</th>
+                <th>Camo</th>
+                <th>Latency</th>
+              </tr>
+            </thead>
+            <tbody id="logsTableBody">
+              <tr><td colspan="6" class="muted center">No detections logged yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="panel-header compact">
+          <h3>Hardware Integration Readiness (Phase 2)</h3>
+          <span class="pill" id="hwModePill">SIMULATION</span>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Subsystem</th>
+                <th>Specification</th>
+                <th>Interface</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="hardwareTableBody">
+              <tr><td colspan="4" class="muted center">Loading telemetry...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/js/app.js"></script>
+</body>
+</html>
