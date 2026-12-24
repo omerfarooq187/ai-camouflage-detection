@@ -77,6 +77,15 @@ class CamouflageDetector:
             self._model = YOLO(str(self.model_path))
         return self._model
 
+    def reset_tracker(self) -> None:
+        """Reset Ultralytics ByteTrack state between independent videos or camera sessions."""
+        if self._model is not None and getattr(self._model, "predictor", None) is not None:
+            trackers = getattr(self._model.predictor, "trackers", None)
+            if trackers:
+                for tracker in trackers:
+                    if hasattr(tracker, "reset"):
+                        tracker.reset()
+
     def get_model_info(self) -> dict[str, Any]:
         return {
             "model_name": self.model_path.name,
@@ -166,14 +175,20 @@ class CamouflageDetector:
         mode = "rgb_enhanced" if enhance else "rgb_raw"
 
         if enable_fusion or thermal_bgr is not None:
-            mode = "rgb_thermal_fusion" if thermal_bgr is not None else "rgb_simulated_thermal"
+            using_real_thermal = thermal_bgr is not None
+            mode = "rgb_thermal_fusion" if using_real_thermal else "rgb_simulated_thermal"
             fused_out, thermal_out, hotspots = fuse_rgb_thermal(
                 rgb_bgr=frame_bgr,
                 thermal_bgr=thermal_bgr,
                 alpha=fusion_alpha,
-                detected_boxes=raw_boxes if thermal_bgr is None else None,
+                detected_boxes=raw_boxes if not using_real_thermal else None,
             )
-            detections = self._merge_thermal_hotspots(detections, hotspots, frame_bgr)
+            detections = self._merge_thermal_hotspots(
+                detections,
+                hotspots,
+                frame_bgr,
+                allow_thermal_only=using_real_thermal,
+            )
             canvas = fused_out.copy()
         else:
             canvas = frame_bgr.copy()
@@ -200,8 +215,9 @@ class CamouflageDetector:
         detections: list[DetectionItem],
         hotspots: list[ThermalHotspot],
         frame_bgr: np.ndarray,
+        allow_thermal_only: bool = True,
     ) -> list[DetectionItem]:
-        """Cross-validate RGB detections with thermal hotspots and add thermal-only anomalies."""
+        """Cross-validate RGB detections with thermal hotspots and optionally add thermal-only anomalies."""
         matched_hotspots: set[int] = set()
 
         for det in detections:
@@ -210,26 +226,28 @@ class CamouflageDetector:
                 if _compute_iou(det_box, hs.bbox) >= 0.15:
                     det.thermal_confirmed = True
                     det.source = "rgb+thermal"
-                    # Mild confidence boost when both modalities agree
-                    det.confidence = round(min(0.99, det.confidence + 0.08), 3)
+                    # Mild confidence boost when real thermal confirms RGB detection
+                    if allow_thermal_only:
+                        det.confidence = round(min(0.99, det.confidence + 0.08), 3)
                     matched_hotspots.add(idx)
                     break
 
-        # Any strong unmatched thermal hotspot is flagged as a concealed thermal anomaly
-        for idx, hs in enumerate(hotspots):
-            if idx not in matched_hotspots and hs.peak_intensity >= 0.78:
-                camo_score = estimate_camouflage_score(frame_bgr, hs.bbox)
-                detections.append(
-                    DetectionItem(
-                        label="thermal_anomaly",
-                        confidence=round(hs.peak_intensity, 3),
-                        bbox=list(hs.bbox),
-                        camouflage_score=max(camo_score, 0.75),
-                        is_camouflaged=True,
-                        thermal_confirmed=True,
-                        source="thermal_only",
+        # Only promote unmatched thermal hotspots when a real thermal IR frame is supplied
+        if allow_thermal_only:
+            for idx, hs in enumerate(hotspots):
+                if idx not in matched_hotspots and hs.peak_intensity >= 0.78:
+                    camo_score = estimate_camouflage_score(frame_bgr, hs.bbox)
+                    detections.append(
+                        DetectionItem(
+                            label="thermal_anomaly",
+                            confidence=round(hs.peak_intensity, 3),
+                            bbox=list(hs.bbox),
+                            camouflage_score=max(camo_score, 0.75),
+                            is_camouflaged=True,
+                            thermal_confirmed=True,
+                            source="thermal_only",
+                        )
                     )
-                )
 
         return detections
 

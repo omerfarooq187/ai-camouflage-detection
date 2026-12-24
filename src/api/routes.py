@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,11 @@ from src.hardware.interface import hardware_controller
 from src.utils.logger import detection_logger
 
 router = APIRouter(prefix="/api", tags=["Camouflage Detection API"])
+
+# Throttle live webcam logging to avoid spamming hundreds of duplicate rows
+_LIVE_LOG_COOLDOWN_SEC = 3.0
+_last_live_log_time = 0.0
+_last_live_signature: tuple[int, tuple[str, ...]] | None = None
 
 
 def _decode_image_bytes(raw: bytes) -> np.ndarray:
@@ -169,6 +175,13 @@ async def detect_rgb_thermal_fusion(
     }
 
 
+@router.post("/tracker/reset")
+def reset_tracker() -> dict[str, str]:
+    """Reset ByteTrack ID counter when starting a fresh webcam session."""
+    detector.reset_tracker()
+    return {"status": "reset"}
+
+
 @router.post("/detect/frame")
 async def detect_live_frame(
     file: UploadFile = File(...),
@@ -179,6 +192,8 @@ async def detect_live_frame(
     filter_priority: bool = Form(True),
 ) -> dict[str, Any]:
     """Low-latency endpoint for live webcam frames with ByteTrack multi-frame tracking."""
+    global _last_live_log_time, _last_live_signature
+
     raw = await file.read()
     frame_bgr = _decode_image_bytes(raw)
 
@@ -194,8 +209,16 @@ async def detect_live_frame(
 
     det_dicts = [d.to_dict() for d in result.detections]
     hw_alert = hardware_controller.trigger_alert(len(det_dicts))
+
+    logged = False
     if det_dicts:
-        detection_logger.log_event(f"live_{result.mode}", det_dicts, result.inference_ms)
+        now = time.monotonic()
+        sig = (len(det_dicts), tuple(sorted({d["label"] for d in det_dicts})))
+        if sig != _last_live_signature or (now - _last_live_log_time) >= _LIVE_LOG_COOLDOWN_SEC:
+            detection_logger.log_event(f"live_{result.mode}", det_dicts, result.inference_ms)
+            _last_live_log_time = now
+            _last_live_signature = sig
+            logged = True
 
     return {
         "mode": result.mode,
@@ -205,6 +228,7 @@ async def detect_live_frame(
         "hardware_alert": hw_alert,
         "target_count": len(det_dicts),
         "detections": det_dicts,
+        "logged": logged,
         "annotated_image": _encode_jpg_b64(result.annotated_bgr, quality=78),
     }
 
@@ -236,6 +260,7 @@ async def detect_video(
         raise HTTPException(status_code=400, detail="Could not open uploaded video.")
 
     src_fps = cap.get(cv2.CAP_PROP_FPS) or 24.0
+    total_source_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
     width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or 640
     height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or 480
 
@@ -248,10 +273,15 @@ async def detect_video(
     fourcc = cv2.VideoWriter_fourcc(*"mp4v")
     writer = cv2.VideoWriter(str(out_path), fourcc, min(src_fps, 25.0), (width, height))
 
+    # Reset ByteTrack IDs so each uploaded video starts fresh
+    detector.reset_tracker()
+
     processed_frames = 0
     alert_frames = 0
     total_detections = 0
     unique_labels: set[str] = set()
+    all_camo_scores: list[float] = []
+    max_video_conf = 0.0
     total_ms = 0.0
     last_preview_b64: str | None = None
 
@@ -279,6 +309,8 @@ async def detect_video(
                 total_detections += len(res.detections)
                 for d in res.detections:
                     unique_labels.add(d.label)
+                    all_camo_scores.append(d.camouflage_score)
+                    max_video_conf = max(max_video_conf, d.confidence)
                 last_preview_b64 = _encode_jpg_b64(res.annotated_bgr, quality=80)
             elif last_preview_b64 is None:
                 last_preview_b64 = _encode_jpg_b64(res.annotated_bgr, quality=80)
@@ -286,9 +318,11 @@ async def detect_video(
         cap.release()
         writer.release()
         in_path.unlink(missing_ok=True)
+        detector.reset_tracker()
 
     avg_ms = round(total_ms / max(processed_frames, 1), 2)
     avg_fps = round(1000.0 / max(avg_ms, 1.0), 1)
+    avg_camo = round(sum(all_camo_scores) / len(all_camo_scores), 3) if all_camo_scores else 0.0
 
     if total_detections > 0:
         detection_logger.log_event(
@@ -296,9 +330,9 @@ async def detect_video(
             detections=[
                 {
                     "label": lbl,
-                    "confidence": conf,
-                    "camouflage_score": 0.65,
-                    "thermal_confirmed": enable_fusion,
+                    "confidence": round(max_video_conf, 3),
+                    "camouflage_score": avg_camo,
+                    "thermal_confirmed": False,
                 }
                 for lbl in sorted(unique_labels)
             ],
@@ -308,9 +342,12 @@ async def detect_video(
     return {
         "status": "completed",
         "processed_frames": processed_frames,
+        "total_source_frames": total_source_frames,
+        "truncated": total_source_frames > max_frames,
         "alert_frames": alert_frames,
         "total_detections": total_detections,
         "detected_classes": sorted(unique_labels),
+        "avg_camouflage_score": avg_camo,
         "avg_inference_ms": avg_ms,
         "avg_fps": avg_fps,
         "video_url": f"/api/media/{out_filename}",

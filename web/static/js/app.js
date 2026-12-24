@@ -1,4 +1,4 @@
-/* AI-Based Camouflage Detection — Tactical Operator Dashboard Script */
+/* AI-Based Camouflage Detection — Dashboard Client Script */
 
 const $ = (id) => document.getElementById(id);
 
@@ -11,16 +11,15 @@ const enhanceToggle = $("enhanceToggle");
 const priorityToggle = $("priorityToggle");
 const audioAlarmToggle = $("audioAlarmToggle");
 const alertBadge = $("alertBadge");
-const alertText = $("alertText");
 
 confSlider.addEventListener("input", () => (confVal.textContent = Number(confSlider.value).toFixed(2)));
 alphaSlider.addEventListener("input", () => (alphaVal.textContent = Number(alphaSlider.value).toFixed(2)));
 
-// Web Audio API Buzzer Simulation (simulates 5V GPIO buzzer on Phase 1)
+// Short audio beep using Web Audio API (software simulation of 5V GPIO buzzer)
 let audioCtx = null;
 let lastBeepTime = 0;
 
-function playBuzzerAlert() {
+function playBeep() {
   if (!audioAlarmToggle.checked) return;
   const now = Date.now();
   if (now - lastBeepTime < 1500) return;
@@ -29,35 +28,59 @@ function playBuzzerAlert() {
     audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
-    osc.type = "square";
+    osc.type = "sine";
     osc.frequency.setValueAtTime(880, audioCtx.currentTime);
     gain.gain.setValueAtTime(0.06, audioCtx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.22);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.2);
     osc.connect(gain);
     gain.connect(audioCtx.destination);
     osc.start();
-    osc.stop(audioCtx.currentTime + 0.22);
-  } catch (_) {
-    // Browser autoplay policy may block until user interaction
-  }
+    osc.stop(audioCtx.currentTime + 0.2);
+  } catch (_) {}
 }
 
-function setAlertState(detected, count = 0) {
+function setStatus(detected, count = 0) {
   if (detected) {
-    alertBadge.classList.remove("standby");
-    alertBadge.classList.add("detected");
-    alertText.textContent = `TARGET DETECTED (${count})`;
-    playBuzzerAlert();
+    alertBadge.className = "status-badge detected";
+    alertBadge.textContent = `Detected (${count})`;
+    playBeep();
   } else {
-    alertBadge.classList.remove("detected");
-    alertBadge.classList.add("standby");
-    alertText.textContent = "SYSTEM STANDBY";
+    alertBadge.className = "status-badge idle";
+    alertBadge.textContent = "Idle";
   }
 }
 
-// Tabs
+function renderDetectionsTable(boxId, tbodyId, detections) {
+  const box = $(boxId);
+  const tbody = $(tbodyId);
+  if (!detections || !detections.length) {
+    box.classList.add("hidden");
+    return;
+  }
+  box.classList.remove("hidden");
+  tbody.innerHTML = detections
+    .map(
+      (d) => `
+      <tr>
+        <td><strong>${d.label}</strong></td>
+        <td>${Math.round(d.confidence * 100)}%</td>
+        <td>${Math.round(d.camouflage_score * 100)}%</td>
+        <td><span class="tag ${d.is_camouflaged ? "camo" : "ok"}">${
+          d.is_camouflaged ? "Camouflaged" : "Visible"
+        }</span></td>
+        <td>${d.source}</td>
+        <td><code>[${d.bbox.join(", ")}]</code></td>
+      </tr>`
+    )
+    .join("");
+}
+
+// Tabs (also stop webcam automatically when leaving Webcam tab)
 document.querySelectorAll(".tab").forEach((btn) => {
   btn.addEventListener("click", () => {
+    if (btn.dataset.tab !== "webcam" && camRunning) {
+      stopWebcam();
+    }
     document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
     btn.classList.add("active");
@@ -66,7 +89,7 @@ document.querySelectorAll(".tab").forEach((btn) => {
 });
 
 // ========================
-// 1. IMAGE INSPECTION
+// 1. IMAGE DETECTION
 // ========================
 let selectedImageFile = null;
 const imageInput = $("imageInput");
@@ -77,10 +100,9 @@ chooseImageBtn.addEventListener("click", () => imageInput.click());
 imageInput.addEventListener("change", () => {
   if (!imageInput.files.length) return;
   selectedImageFile = imageInput.files[0];
-  chooseImageBtn.textContent = selectedImageFile.name.slice(0, 24);
+  chooseImageBtn.textContent = selectedImageFile.name.slice(0, 22);
   runImageBtn.disabled = false;
-  const url = URL.createObjectURL(selectedImageFile);
-  $("imgOriginal").src = url;
+  $("imgOriginal").src = URL.createObjectURL(selectedImageFile);
   $("imgOriginal").classList.remove("hidden");
   $("imgOriginalPlaceholder").classList.add("hidden");
 });
@@ -88,7 +110,7 @@ imageInput.addEventListener("change", () => {
 runImageBtn.addEventListener("click", async () => {
   if (!selectedImageFile) return;
   runImageBtn.disabled = true;
-  runImageBtn.textContent = "Analyzing...";
+  runImageBtn.textContent = "Running...";
   try {
     const fd = new FormData();
     fd.append("file", selectedImageFile);
@@ -115,10 +137,10 @@ runImageBtn.addEventListener("click", async () => {
     $("mImgTargets").textContent = data.target_count;
     $("mImgMs").textContent = `${data.inference_ms} ms`;
     $("mImgFps").textContent = `${data.fps} FPS`;
-    $("mImgMode").textContent = data.mode.toUpperCase();
+    $("mImgMode").textContent = data.mode;
 
-    renderDetectionRows(data.detections);
-    setAlertState(data.alert_triggered, data.target_count);
+    renderDetectionsTable("imgDetectionsBox", "imgDetectionsBody", data.detections);
+    setStatus(data.alert_triggered, data.target_count);
     refreshLogs();
   } catch (err) {
     alert("Error: " + err.message);
@@ -127,31 +149,6 @@ runImageBtn.addEventListener("click", async () => {
     runImageBtn.textContent = "Run Detection";
   }
 });
-
-function renderDetectionRows(detections) {
-  const box = $("imgDetectionsBox");
-  const tbody = $("imgDetectionsBody");
-  if (!detections || !detections.length) {
-    box.classList.add("hidden");
-    return;
-  }
-  box.classList.remove("hidden");
-  tbody.innerHTML = detections
-    .map(
-      (d) => `
-      <tr>
-        <td><strong>${d.label.toUpperCase()}</strong></td>
-        <td>${Math.round(d.confidence * 100)}%</td>
-        <td>${Math.round(d.camouflage_score * 100)}%</td>
-        <td><span class="pill ${d.is_camouflaged ? "camo" : "ok"}">${
-          d.is_camouflaged ? "CAMOUFLAGED" : "VISIBLE"
-        }</span></td>
-        <td>${d.source.toUpperCase()}</td>
-        <td><code>[${d.bbox.join(", ")}]</code></td>
-      </tr>`
-    )
-    .join("");
-}
 
 // ========================
 // 2. RGB + THERMAL FUSION
@@ -178,7 +175,7 @@ $("fusionThermalInput").addEventListener("change", () => {
 $("runFusionBtn").addEventListener("click", async () => {
   if (!fusionRgbFile) return;
   $("runFusionBtn").disabled = true;
-  $("runFusionBtn").textContent = "Fusing...";
+  $("runFusionBtn").textContent = "Running...";
   try {
     const fd = new FormData();
     fd.append("rgb_file", fusionRgbFile);
@@ -202,11 +199,12 @@ $("runFusionBtn").addEventListener("click", async () => {
 
     $("fusionMetrics").classList.remove("hidden");
     $("mFusTargets").textContent = data.target_count;
-    $("mFusSource").textContent = data.using_real_thermal ? "REAL THERMAL IR" : "SIMULATED IR";
+    $("mFusSource").textContent = data.using_real_thermal ? "Real Thermal File" : "Simulated Thermal";
     $("mFusMs").textContent = `${data.inference_ms} ms`;
     $("mFusFps").textContent = `${data.fps} FPS`;
 
-    setAlertState(data.alert_triggered, data.target_count);
+    renderDetectionsTable("fusionDetectionsBox", "fusionDetectionsBody", data.detections);
+    setStatus(data.alert_triggered, data.target_count);
     refreshLogs();
   } catch (err) {
     alert("Error: " + err.message);
@@ -245,7 +243,9 @@ $("runVideoBtn").addEventListener("click", async () => {
     if (!resp.ok) throw new Error(data.detail || "Video processing failed");
 
     $("videoMetrics").classList.remove("hidden");
-    $("mVidFrames").textContent = data.processed_frames;
+    $("mVidFrames").textContent = data.truncated
+      ? `${data.processed_frames} / ${data.total_source_frames} (capped)`
+      : data.processed_frames;
     $("mVidAlerts").textContent = data.alert_frames;
     $("mVidTotal").textContent = data.total_detections;
     $("mVidFps").textContent = `${data.avg_fps} FPS`;
@@ -257,13 +257,14 @@ $("runVideoBtn").addEventListener("click", async () => {
     }
 
     $("vidOutputArea").innerHTML = `
-      <p><strong>Classes Detected:</strong> ${
+      <p><strong>Detected Classes:</strong> ${
         data.detected_classes.length ? data.detected_classes.join(", ") : "None"
       }</p>
+      <p><strong>Avg Camouflage Score:</strong> ${Math.round((data.avg_camouflage_score || 0) * 100)}%</p>
       <a class="btn btn-primary" href="${data.video_url}" download>Download Annotated MP4</a>
     `;
 
-    setAlertState(data.total_detections > 0, data.total_detections);
+    setStatus(data.total_detections > 0, data.total_detections);
     refreshLogs();
   } catch (err) {
     alert("Error: " + err.message);
@@ -274,30 +275,14 @@ $("runVideoBtn").addEventListener("click", async () => {
 });
 
 // ========================
-// 4. LIVE WEBCAM FEED
+// 4. LIVE WEBCAM
 // ========================
 let camStream = null;
 let camRunning = false;
 const webcamVideo = $("webcamVideo");
 const webcamCanvas = $("webcamCanvas");
 
-$("startCamBtn").addEventListener("click", async () => {
-  try {
-    camStream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
-    webcamVideo.srcObject = camStream;
-    webcamVideo.classList.remove("hidden");
-    $("camRawPlaceholder").classList.add("hidden");
-    $("startCamBtn").disabled = true;
-    $("stopCamBtn").disabled = false;
-    $("mCamState").textContent = "LIVE";
-    camRunning = true;
-    processWebcamLoop();
-  } catch (err) {
-    alert("Could not access webcam: " + err.message);
-  }
-});
-
-$("stopCamBtn").addEventListener("click", () => {
+function stopWebcam() {
   camRunning = false;
   if (camStream) {
     camStream.getTracks().forEach((t) => t.stop());
@@ -307,9 +292,28 @@ $("stopCamBtn").addEventListener("click", () => {
   $("camRawPlaceholder").classList.remove("hidden");
   $("startCamBtn").disabled = false;
   $("stopCamBtn").disabled = true;
-  $("mCamState").textContent = "STOPPED";
-  setAlertState(false);
+  $("mCamState").textContent = "Off";
+  setStatus(false);
+}
+
+$("startCamBtn").addEventListener("click", async () => {
+  try {
+    await fetch("/api/tracker/reset", { method: "POST" }).catch(() => {});
+    camStream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
+    webcamVideo.srcObject = camStream;
+    webcamVideo.classList.remove("hidden");
+    $("camRawPlaceholder").classList.add("hidden");
+    $("startCamBtn").disabled = true;
+    $("stopCamBtn").disabled = false;
+    $("mCamState").textContent = "Running";
+    camRunning = true;
+    processWebcamLoop();
+  } catch (err) {
+    alert("Could not access webcam: " + err.message);
+  }
 });
+
+$("stopCamBtn").addEventListener("click", stopWebcam);
 
 async function processWebcamLoop() {
   if (!camRunning) return;
@@ -339,12 +343,10 @@ async function processWebcamLoop() {
           $("mCamTargets").textContent = data.target_count;
           $("mCamMs").textContent = `${data.inference_ms} ms`;
           $("mCamFps").textContent = `${data.fps} FPS`;
-          setAlertState(data.alert_triggered, data.target_count);
-          if (data.alert_triggered) refreshLogs();
+          setStatus(data.alert_triggered, data.target_count);
+          if (data.logged) refreshLogs();
         }
-      } catch (_) {
-        // Ignore transient frame drop
-      }
+      } catch (_) {}
     }
   }
   if (camRunning) setTimeout(processWebcamLoop, 180);
@@ -359,7 +361,7 @@ async function refreshLogs() {
     const data = await resp.json();
     const tbody = $("logsTableBody");
     if (!data.logs || !data.logs.length) {
-      tbody.innerHTML = '<tr><td colspan="6" class="muted center">No detections logged yet.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="6" class="empty-cell">No detections recorded yet.</td></tr>';
       return;
     }
     tbody.innerHTML = data.logs
@@ -382,7 +384,7 @@ async function refreshHardwareStatus() {
   try {
     const resp = await fetch("/api/hardware/status");
     const data = await resp.json();
-    $("hwModePill").textContent = data.mode.toUpperCase();
+    $("hwModePill").textContent = data.mode;
     $("hardwareTableBody").innerHTML = data.components
       .map(
         (c) => `
@@ -390,7 +392,7 @@ async function refreshHardwareStatus() {
           <td><strong>${c.name}</strong></td>
           <td>${c.spec}</td>
           <td><code>${c.interface}</code></td>
-          <td><span class="pill ${c.status.includes("ONLINE") || c.status.includes("READY") ? "ok" : ""}">${c.status}</span></td>
+          <td><span class="tag ${c.status.includes("ONLINE") || c.status.includes("READY") ? "ok" : ""}">${c.status}</span></td>
         </tr>`
       )
       .join("");
@@ -402,6 +404,5 @@ $("clearLogsBtn").addEventListener("click", async () => {
   refreshLogs();
 });
 
-// Initial load
 refreshLogs();
 refreshHardwareStatus();

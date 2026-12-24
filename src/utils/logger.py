@@ -31,12 +31,38 @@ class DetectionLogger:
         self._lock = threading.Lock()
         self._recent: list[dict[str, Any]] = []
         self._ensure_csv_header()
+        self._load_existing()
 
     def _ensure_csv_header(self) -> None:
         if not self.log_file.exists() or self.log_file.stat().st_size == 0:
             with self.log_file.open("w", newline="", encoding="utf-8") as f:
                 writer = csv.DictWriter(f, fieldnames=self.FIELDNAMES)
                 writer.writeheader()
+
+    def _load_existing(self) -> None:
+        """Load the most recent 100 events from disk so UI stays synced across restarts."""
+        if not self.log_file.exists():
+            return
+        rows: list[dict[str, Any]] = []
+        with self.log_file.open("r", newline="", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                try:
+                    rows.append(
+                        {
+                            "timestamp_utc": row.get("timestamp_utc", ""),
+                            "mode": row.get("mode", ""),
+                            "target_count": int(row.get("target_count", 0)),
+                            "labels": row.get("labels", "none"),
+                            "max_confidence": float(row.get("max_confidence", 0.0)),
+                            "avg_camouflage_score": float(row.get("avg_camouflage_score", 0.0)),
+                            "thermal_confirmed": str(row.get("thermal_confirmed", "")).lower() == "true",
+                            "inference_ms": float(row.get("inference_ms", 0.0)),
+                        }
+                    )
+                except (ValueError, TypeError):
+                    continue
+        self._recent = list(reversed(rows[-100:]))
 
     def log_event(
         self,

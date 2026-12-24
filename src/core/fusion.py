@@ -86,10 +86,17 @@ def extract_thermal_hotspots(
     thermal_gray: np.ndarray,
     intensity_threshold: int = 185,
     min_area_ratio: float = 0.004,
+    max_area_ratio: float = 0.60,
 ) -> list[ThermalHotspot]:
-    """Extract high-heat candidate regions from a normalized grayscale thermal frame."""
+    """Extract high-heat candidate regions from a normalized grayscale thermal frame.
+
+    Filters out tiny sensor noise (< min_area_ratio) and full-frame ambient background
+    glow (> max_area_ratio).
+    """
     h, w = thermal_gray.shape[:2]
-    min_area = max(120, int(h * w * min_area_ratio))
+    frame_area = h * w
+    min_area = max(120, int(frame_area * min_area_ratio))
+    max_area = int(frame_area * max_area_ratio)
 
     _, thresh = cv2.threshold(thermal_gray, intensity_threshold, 255, cv2.THRESH_BINARY)
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
@@ -101,7 +108,7 @@ def extract_thermal_hotspots(
 
     for cnt in contours:
         area = int(cv2.contourArea(cnt))
-        if area < min_area:
+        if area < min_area or area > max_area:
             continue
         x, y, bw, bh = cv2.boundingRect(cnt)
         roi = thermal_gray[y : y + bh, x : x + bw]

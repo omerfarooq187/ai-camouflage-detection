@@ -70,8 +70,14 @@ def compute_texture_anomaly_map(frame_bgr: np.ndarray) -> np.ndarray:
 def estimate_camouflage_score(frame_bgr: np.ndarray, bbox: tuple[int, int, int, int]) -> float:
     """Estimate how strongly a detected object blends into its immediate surroundings.
 
-    Compares the HSV color histogram inside the bounding box against a surrounding
-    ring (context margin). Higher similarity = higher camouflage score (0.0 to 1.0).
+    Evaluates perceptual similarity in CIE-LAB color space between the bounding box
+    and its surrounding context ring by combining:
+      1. Mean LAB perceptual color closeness: exp(-DeltaE / 35)
+      2. Smoothed 2D chromaticity (a, b) histogram similarity (1 - Bhattacharyya dist)
+
+    Returns a score in [0.0, 1.0]:
+      - ~0.0 - 0.35: Clearly visible / high contrast against background
+      - ~0.55 - 1.0: Strongly camouflaged / closely matches background colors
     """
     h, w = frame_bgr.shape[:2]
     x1, y1, x2, y2 = bbox
@@ -81,8 +87,8 @@ def estimate_camouflage_score(frame_bgr: np.ndarray, bbox: tuple[int, int, int, 
     if x2 <= x1 + 4 or y2 <= y1 + 4:
         return 0.0
 
-    hsv = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2HSV)
-    inner = hsv[y1:y2, x1:x2]
+    lab = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2LAB)
+    inner = lab[y1:y2, x1:x2]
 
     # Context ring around the bounding box
     pad_x = max(12, int((x2 - x1) * 0.35))
@@ -92,17 +98,28 @@ def estimate_camouflage_score(frame_bgr: np.ndarray, bbox: tuple[int, int, int, 
 
     mask = np.ones((oy2 - oy1, ox2 - ox1), dtype=np.uint8) * 255
     mask[(y1 - oy1) : (y2 - oy1), (x1 - ox1) : (x2 - ox1)] = 0
-    outer_patch = hsv[oy1:oy2, ox1:ox2]
+    outer_patch = lab[oy1:oy2, ox1:ox2]
 
     if np.count_nonzero(mask) < 20:
         return 0.0
 
-    hist_inner = cv2.calcHist([inner], [0, 1], None, [18, 16], [0, 180, 0, 256])
-    hist_outer = cv2.calcHist([outer_patch], [0, 1], mask, [18, 16], [0, 180, 0, 256])
-    cv2.normalize(hist_inner, hist_inner, 0, 1, cv2.NORM_MINMAX)
-    cv2.normalize(hist_outer, hist_outer, 0, 1, cv2.NORM_MINMAX)
+    # 1. Perceptual mean LAB distance (Delta-E approximation)
+    mean_inner = np.array(cv2.mean(inner)[:3], dtype=np.float32)
+    mean_outer = np.array(cv2.mean(outer_patch, mask=mask)[:3], dtype=np.float32)
+    delta_e = float(np.linalg.norm(mean_inner - mean_outer))
+    mean_closeness = float(np.exp(-delta_e / 35.0))
 
-    similarity = cv2.compareHist(hist_inner, hist_outer, cv2.HISTCMP_CORREL)
-    # Map [-1, 1] correlation to [0, 1] camouflage blending index
-    score = float(np.clip((similarity + 1.0) / 2.0, 0.0, 1.0))
+    # 2. Smoothed 2D chromaticity (a, b) distribution overlap
+    hist_inner = cv2.calcHist([inner], [1, 2], None, [16, 16], [0, 256, 0, 256])
+    hist_outer = cv2.calcHist([outer_patch], [1, 2], mask, [16, 16], [0, 256, 0, 256])
+    hist_inner = cv2.GaussianBlur(hist_inner, (3, 3), 0.7)
+    hist_outer = cv2.GaussianBlur(hist_outer, (3, 3), 0.7)
+
+    cv2.normalize(hist_inner, hist_inner, alpha=1.0, norm_type=cv2.NORM_L1)
+    cv2.normalize(hist_outer, hist_outer, alpha=1.0, norm_type=cv2.NORM_L1)
+
+    bhatt_dist = float(cv2.compareHist(hist_inner, hist_outer, cv2.HISTCMP_BHATTACHARYYA))
+    hist_similarity = float(np.clip(1.0 - bhatt_dist, 0.0, 1.0))
+
+    score = float(np.clip(0.60 * mean_closeness + 0.40 * hist_similarity, 0.0, 1.0))
     return round(score, 3)
