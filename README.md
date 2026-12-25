@@ -19,7 +19,7 @@ A Python web application for detecting and tracking camouflaged targets using **
 
 ## Prerequisites
 
-- **Python 3.10, 3.11, or 3.12** ([python.org](https://www.python.org/downloads/))
+- **Python 3.11 or 3.12 (64-bit recommended)** ([python.org](https://www.python.org/downloads/))
 - **Git** ([git-scm.com](https://git-scm.com/))
 - Internet connection on first run (to install packages and auto-download `yolov8n.pt`, ~6 MB)
 - Optional: A webcam (for the Live Webcam tab)
@@ -28,7 +28,7 @@ A Python web application for detecting and tracking camouflaged targets using **
 
 ## Setup & Installation
 
-### Option A: Linux / macOS
+### Option A: Linux
 
 ```bash
 # 1. Clone the repository
@@ -41,9 +41,9 @@ python3 -m venv .venv
 # 3. Activate the virtual environment
 source .venv/bin/activate
 
-# 4. Upgrade pip and install dependencies (CPU PyTorch + app packages)
+# 4. Upgrade pip and install CPU PyTorch + app packages
 pip install --upgrade pip
-pip install --extra-index-url https://download.pytorch.org/whl/cpu torch torchvision
+pip install torch==2.16.0+cpu torchvision==0.29.2+cpu --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements.txt
 ```
 
@@ -60,9 +60,21 @@ python -m venv .venv
 # 3. Activate the virtual environment
 .venv\Scripts\Activate.ps1
 
-# 4. Upgrade pip and install dependencies (CPU PyTorch + app packages)
+# 4. Upgrade pip and install CPU PyTorch + app packages
 python -m pip install --upgrade pip
-pip install --extra-index-url https://download.pytorch.org/whl/cpu torch torchvision
+pip install torch==2.16.0+cpu torchvision==0.29.2+cpu --index-url https://download.pytorch.org/whl/cpu
+pip install -r requirements.txt
+```
+
+### Option C: macOS
+
+```bash
+git clone https://github.com/omerfarooq187/ai-camouflage-detection.git
+cd ai-camouflage-detection
+python3 -m venv .venv
+source .venv/bin/activate
+pip install --upgrade pip
+pip install torch torchvision
 pip install -r requirements.txt
 ```
 
@@ -72,7 +84,10 @@ pip install -r requirements.txt
 > ```
 > Or use Command Prompt (`cmd`) instead and activate with `.venv\Scripts\activate.bat`.
 
-> **GPU note:** If you have an NVIDIA CUDA GPU and want GPU acceleration, skip the `--extra-index-url .../cpu` line and just run `pip install -r requirements.txt`.
+> **PyTorch version / GPU note:**
+> - On **Linux/Windows CPU** with a different Python version (e.g., Python 3.10), omit the pinned version numbers to let pip pick the compatible CPU build:
+>   `pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu`
+> - On **NVIDIA CUDA GPU**, skip the `--index-url .../cpu` line and just run `pip install -r requirements.txt`.
 
 ---
 
@@ -196,6 +211,7 @@ ai-camouflage-detection/
 
 ## Troubleshooting
 
+- **PyTorch CPU wheel not found:** Make sure you are using **64-bit Python 3.11 or 3.12** (`python --version`) and `--index-url https://download.pytorch.org/whl/cpu` (not `--extra-index-url`). On macOS, install directly from PyPI with `pip install torch torchvision`.
 - **Port 8000 already in use:** Stop the other process or run `uvicorn src.api.main:app --port 8001` and open `http://127.0.0.1:8001`.
 - **Webcam won't open:** Make sure you opened `http://127.0.0.1:8000` (or `localhost:8000`) — browsers block camera access on non-localhost HTTP addresses. Also ensure no other app (Zoom/Teams/OBS) is using the camera.
 - **First detection takes 5–10 seconds:** Ultralytics is downloading `yolov8n.pt` and warming up PyTorch on CPU. Subsequent frames run in ~70–120 ms.
